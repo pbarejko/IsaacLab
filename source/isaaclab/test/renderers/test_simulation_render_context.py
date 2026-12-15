@@ -210,7 +210,7 @@ def test_render_into_camera_call_order_and_profile_output(sim, capsys, profile):
 def test_render_into_cameras_groups_renderers_and_reads_each_output(sim):
     first = sim.get_or_create_backend(RendererCfg(class_type=_renderer))
     second = sim.get_or_create_backend(RendererCfg(class_type=_renderer, renderer_type="second"))
-    data = [object() for _ in range(3)]
+    data = ["/Render/Wide", "/Render/Wide", "/Render/Tele"]
     cameras = [CameraData() for _ in data]
 
     sim.render_context.render_into_cameras([], physics_step_count=1)
@@ -291,7 +291,7 @@ class _CpuCamera(Camera):
         self._is_initialized = True
         self._is_visualizing = False
         self._renderer = renderer
-        self._render_data = SimpleNamespace(name=name, pose=None)
+        self._render_data = name
         self._tensor_processors = []
         self._data = CameraData.allocate([], 1, 1, 2, "cpu", {})
         self._data.create_buffers(2, "cpu")
@@ -319,7 +319,7 @@ class _CpuCamera(Camera):
         yield SimpleNamespace(set_poses=set_poses)
 
     def _update_poses(self, env_ids=None, env_mask=None, frame_op=0):
-        self._render_data.pose = self.pose
+        self._renderer.poses[self._render_data] = self.pose
         self._update_camera_state(env_ids=env_ids, env_mask=env_mask, frame_op=frame_op)
 
 
@@ -375,8 +375,9 @@ def camera_batch_context(sim, monkeypatch):
     monkeypatch.setattr(SimulationContext, "_instance", sim)
     renderer = sim.get_or_create_backend(NewtonWarpRendererCfg(class_type=_renderer))
     batches = []
-    renderer.render.side_effect = lambda *requests: batches.append([(rd.name, rd.pose) for rd in requests])
-    renderer.read_output.side_effect = lambda rd, data: data.info.update(pose=rd.pose)
+    renderer.poses = {}
+    renderer.render.side_effect = lambda *paths: batches.append([(path, renderer.poses[path]) for path in paths])
+    renderer.read_output.side_effect = lambda path, data: data.info.update(pose=renderer.poses[path])
     return ctx, renderer, batches
 
 
@@ -384,7 +385,7 @@ def _camera_scene(cameras, lazy=False, **sensors):
     return SimpleNamespace(
         sim=SimulationContext.instance(),
         cfg=SimpleNamespace(lazy_sensor_update=lazy),
-        _sensors={**{camera._render_data.name: camera for camera in cameras}, **sensors},
+        _sensors={**{camera._render_data: camera for camera in cameras}, **sensors},
         **{
             name: {}
             for name in (
@@ -624,10 +625,10 @@ def test_processor_outputs_carry_capture_metadata_and_match_their_configuration(
     """A first-published output takes its inputs' capture metadata; unlisted output names are an error."""
     _, renderer, _ = camera_batch_context
 
-    def read_output(rd, data):
+    def read_output(path, data):
         # Like OVRTX with delayed captures: fill the metadata of every existing info key.
         for name in data.info:
-            data.info[name] = {"capture": {"frame": rd.pose}}
+            data.info[name] = {"capture": {"frame": renderer.poses[path]}}
 
     renderer.read_output.side_effect = read_output
     processor = Mock(return_value={"rgb": object()})

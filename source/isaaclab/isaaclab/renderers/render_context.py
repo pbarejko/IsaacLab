@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import warnings
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
 
@@ -343,6 +344,7 @@ class RenderContext:
 
         Args:
             requests: Tuples of renderer, capture data path, and output camera data.
+                Renderers must be hashable and compare by identity. Each path must be unique within its renderer.
                 An empty sequence performs no work.
             physics_step_count: Current physics step for shared scene synchronization.
         """
@@ -351,14 +353,14 @@ class RenderContext:
 
         self.update_scene_state(physics_step_count)
 
-        groups: dict[int, tuple[BaseRenderer, list[tuple[str, CameraData]]]] = {}
-        for renderer, render_data, camera_data in requests:
-            groups.setdefault(id(renderer), (renderer, []))[1].append((render_data, camera_data))
+        groups = defaultdict(dict)
+        for renderer, path, data in requests:
+            groups[renderer][path] = data
 
-        for renderer, cameras in groups.values():
-            renderer.render(*(render_data for render_data, _ in cameras))
-            for render_data, camera_data in cameras:
-                renderer.read_output(render_data, camera_data)
+        for renderer, cameras in groups.items():
+            renderer.render(*cameras)
+            for path, data in cameras.items():
+                renderer.read_output(path, data)
 
     def reset_stage_prepare_flag(self) -> None:
         """Allow :meth:`ensure_prepare_stage` to run ``prepare_stage`` again (e.g. a new USD stage)."""
